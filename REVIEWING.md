@@ -257,7 +257,7 @@ git diff --name-only schema-1.4-r14 origin/main
 sha256sum schema/energy.schema.json tools/validate.py
 ```
 
-At the time of writing the diff lists 50 files. None of the measurement,
+At the time of writing the diff lists 51 files. None of the measurement,
 schema or validator code has changed:
 
 - **Schema and validator: identical.** `schema/energy.schema.json`,

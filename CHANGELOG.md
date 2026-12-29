@@ -13,6 +13,15 @@ Each release page carries its own notes; this file is the condensed,
 repo-side view. Verdicts and pinned hashes are authoritative on the release
 page and in `TECHNICAL.md` ("Pinned artifacts").
 
+## JOSS submission draft update (2026-12-29) — issue-linked open development, H200 observation, cover letter
+
+Documentation-only update. No measurement logic, schema or validator change; pytest stays at 366 tests.
+
+- **Paper §Validation and testing.** `paper.md` now links the public issue threads behind the community layer ([#15](https://github.com/hongping-zh/ecocompute-mlcube/issues/15), [#42](https://github.com/hongping-zh/ecocompute-mlcube/issues/42)–[#44](https://github.com/hongping-zh/ecocompute-mlcube/issues/44), [#52](https://github.com/hongping-zh/ecocompute-mlcube/issues/52), [#67](https://github.com/hongping-zh/ecocompute-mlcube/issues/67)), counts eight observations from three external contributors plus co-author Bo Chen with the NVIDIA H200 added, and records the issue-to-fix loop (#52 → validator §4.7.7 two-arm fix and NVML active-device selection, commit `614676c`; V100S card-name report → `gpu_arch auto`).
+- **Acknowledgements.** `paper.md` and `README.md` add `@utjiachenli2001` for the independent H200 SmolLM3-3B NF4 replication (#67); `paper.md` credits PR #21 explicitly for `@yesheng-oss`.
+- **Cover letter.** Added `cover_letter.md` with the public development timeline (repository public 2026-07-13, six months reached 2027-01-13; predecessors `ecocompute-ai` since 2026-01-13 and `quant-energy` since 2026-06-26) and the open-development evidence list (23 releases/tags, 366 tests, 18 issues, 38 merged PRs, issue threads and fixes).
+- **Metadata.** `paper.md` `date:` updated to 29 December 2026. Bo Chen's AI-usage statement remains pending with the author and is still marked as such in `paper.md`; it must be inserted before submission.
+
 ## JOSS pre-submission audit fixes, round 2 (2026-12-26) — paper claims, action SHA pins, example window class, metadata
 
 Second verification pass over the JOSS submission. No measurement logic, schema or validator change: `schema/energy.schema.json` (`026f2ca8…`), `tools/validate.py` (`db0763af…`) and the pinned container image digest are untouched, and pytest stays at 366 tests.
