@@ -13,7 +13,7 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 **Proof, not promises:**
-✅ [3 community contributors · 7 runs on RTX 3050 Ti, V100S and A800 — external-layer observations, including the first decode-only-layer replication](#acknowledgments) ·
+✅ [4 community contributors · 10 runs on RTX 3050 Ti, V100S, A800 and H200 — external-layer observations, including the first decode-only-layer replication](#acknowledgments) ·
 ✅ [Listed in the GSF awesome-green-software curated list (AI — Energy)](https://github.com/Green-Software-Foundation/awesome-green-software) ·
 ✅ [Findings reflected in the Hugging Face Optimum docs](https://huggingface.co/docs/optimum/concept_guides/quantization) (based on dataset v1.1.0) ·
 ✅ [Dataset on Hugging Face](https://huggingface.co/datasets/hongpingzhang/ecocompute-energy-efficiency) ·
