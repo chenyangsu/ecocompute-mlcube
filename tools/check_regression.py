@@ -22,16 +22,16 @@ It deliberately refuses to grade anything that is not a real local
 measurement -- an interpolated report is *derived from* the curve, so
 comparing it with the curve is circular and would always pass.
 
-The published curves are fitted to legacy generation-window, batch-1, greedy,
-transformers-stack anchors, so it grades ONLY reports in that comparability
-class (measurement.window_class == "legacy-generation-window", batch_size == 1,
-greedy decoding, reference transformers engine). A decode-only report (the
-current default since schema-1.4-r13: prompt prefilled once per arm outside the
-sampler), a missing window_class, batch_size > 1, non-greedy decoding, or a
-cross-engine report is skipped rather than compared against anchors from another
-comparability class. When curves.json publishes a per-card fit matching the
-report's GPU (e.g. RTX 4090 vs RTX 4090D on Ada), that card's curve, anchors
-and resid_std are used ahead of the pooled class curve.
+The published curves are fitted to legacy generation-window anchors, so it
+grades ONLY reports that declare measurement.window_class ==
+"legacy-generation-window". A decode-only report (the current default since
+schema-1.4-r13: prompt prefilled once per arm outside the sampler) or a report
+with no window_class is skipped (fail closed). Non-core workload settings
+(batch_size != 1, non-greedy decoding) and non-transformers engines are also
+skipped rather than graded against the reference curves. When curves.json
+publishes a per-card fit matching the report's GPU (e.g. RTX 4090 vs RTX 4090D
+on Ada), that card's curve, anchors and resid_std are used ahead of the pooled
+class curve.
 
 Usage:
     python tools/check_regression.py ecocompute-out/energy.json
@@ -41,8 +41,9 @@ Exit codes:
     0  within the band (same-stack magnitude check)
     1  outside the band, or the direction of the effect flips (cross-stack)
     2  cannot grade (not a measurement, no curve for this arch/precision,
-       window class is decode-only or missing, batch > 1, non-greedy decoding,
-       cross-engine report, cross-stack or unknown-stack magnitude)
+       window class is decode-only or missing, batch != 1, non-greedy decoding,
+       cross-engine report, unresolved cross-stack direction, or cross-stack /
+       unknown-stack magnitude)
 """
 import argparse
 import json
@@ -172,14 +173,15 @@ def main(argv=None):
     workload = rep.get("workload") or {}
     batch_size = workload.get("batch_size")
     if batch_size is not None and (isinstance(batch_size, bool) or batch_size != 1):
-        print("SKIP: workload.batch_size=%r -- the published curves are fitted to\n"
-              "      batch_size=1 anchors; batch > 1 is a separate comparability class."
+        print("SKIP: workload.batch_size=%r -- batch != 1 is outside the protocol core\n"
+              "      (batch_size=1) and is not graded against the published curves."
               % (batch_size,))
         return 2
     decoding = workload.get("decoding")
     if decoding is not None and decoding != "greedy":
-        print("SKIP: workload.decoding=%r -- the published curves grade greedy\n"
-              "      decoding only." % (decoding,))
+        print("SKIP: workload.decoding=%r -- non-greedy decoding is outside the protocol\n"
+              "      core (greedy) and is not graded against the published curves."
+              % (decoding,))
         return 2
     engine = rep.get("engine") or {}
     engine_name = str(engine.get("name") or "").strip().lower()
@@ -245,6 +247,17 @@ def main(argv=None):
         if de == 0:
             print("  cannot check direction: the measured dE is 0 (break-even)")
             return 2
+        if same_n:
+            anchor_signs = {(-1 if x["dE"] < 0 else 1 if x["dE"] > 0 else 0)
+                            for x in same_n}
+            pred_sign = -1 if pred < 0 else 1
+            if anchor_signs != {pred_sign}:
+                print("  anchors at this size: %s"
+                      % ", ".join("%+.1f%% (%s, n=%d)" % (x["dE"], x["gpu"], x["n"])
+                                  for x in same_n))
+                print("  cannot check direction: curve (%+.1f %%) and published "
+                      "anchor(s) at this size do not agree on a nonzero sign" % pred)
+                return 2
         same_dir = (de < 0) == (pred < 0)
         print("\n  The curve was fit on bitsandbytes %s; this run used %s. Kernel\n"
               "  changes between releases move dE, so the residual is not attributable\n"

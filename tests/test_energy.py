@@ -1249,7 +1249,8 @@ def test_regression_check_grades_a_degenerate_curve_by_magnitude_within_a_stack(
     assert _run_check(tmp_path, _ampere_nf4(-10.5, bnb="0.45.5"), curves=same_stack) == 1
 
 
-# Published Ada NF4 pooled + per-card parameters from quantenergy.tech/curves.json:
+# Published Ada NF4 pooled + per-card parameters from quantenergy.tech/curves.json
+# (anchor lists are trimmed subsets of the published anchors):
 # RTX 4090 (crossover 2.668B, resid_std 3.16) and RTX 4090D (resid_std 3.69)
 # disagree by ~20 pp at the same model size, inflating pooled resid_std to 11.48.
 CURVES_PER_CARD = {
@@ -1293,13 +1294,17 @@ def _ada_nf4(gpu, params_b, de, bnb="0.45.5"):
 
 
 def test_regression_check_uses_per_card_curve_in_crossover_region(tmp_path, capsys):
-    # At 3.0B NF4, RTX 4090 per-card predicts -3.19% (crossover 2.668B), while
-    # pooled Ada predicts +6.75% (crossover 3.728B): -3.2% agrees (exit 2), not FLIPS (1).
+    # At 3.5B NF4 (between RTX 4090 crossover 2.668B and pooled Ada crossover 3.728B),
+    # RTX 4090 per-card predicts -7.43% while pooled Ada predicts +2.00%:
+    # -7.4% agrees (exit 2) instead of FLIPS (1), and +10.0% flips (exit 1).
     assert _run_check(
-        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090", 3.0, -3.2, bnb="0.43.3"),
+        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090", 3.5, -7.4, bnb="0.43.3"),
         curves=CURVES_PER_CARD) == 2
     out = capsys.readouterr().out
-    assert "RTX 4090" in out and "curve says dE = -3.2 %" in out and "agrees" in out
+    assert "RTX 4090" in out and "curve says dE = -7.4 %" in out and "agrees" in out
+    assert _run_check(
+        tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090", 3.5, 10.0, bnb="0.43.3"),
+        curves=CURVES_PER_CARD) == 1
 
     # RTX 4090 D predicts +25.75% (+25.7% formatted) at 3.0B: +25.0% agrees, -5.0% flips.
     assert _run_check(
@@ -1312,9 +1317,37 @@ def test_regression_check_uses_per_card_curve_in_crossover_region(tmp_path, caps
         curves=CURVES_PER_CARD) == 1
 
 
+def test_regression_check_skips_cross_stack_direction_when_anchor_and_fit_disagree(
+        tmp_path, capsys):
+    # RTX 4090 at 3.0B: smooth fit predicts -3.19%, while the published 3.0B anchor
+    # is +0.76%. Cross-stack direction is unresolved for both +3.5% (the shipped
+    # conformant-v1.1.json fixture) and -3.2%, so both exit 2 without claiming FLIPS.
+    for de in (3.5, -3.2):
+        assert _run_check(
+            tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090", 3.0, de, bnb="0.50.2"),
+            curves=CURVES_PER_CARD) == 2
+        out = capsys.readouterr().out
+        assert "RTX 4090" in out and "anchors at this size" in out
+        assert "cannot check direction" in out and "FLIPS" not in out
+
+    # Anchors at the same size that straddle or hit zero also leave sign unresolved.
+    for anchors in (
+        [{"N": 3.0, "dE": 2.0, "gpu": "RTX 4090D", "n": 1},
+         {"N": 3.0, "dE": -1.0, "gpu": "RTX 4090D", "n": 1}],
+        [{"N": 3.0, "dE": 0.0, "gpu": "RTX 4090D", "n": 1}],
+    ):
+        mixed = json.loads(json.dumps(CURVES_PER_CARD))
+        mixed["per_card"]["ada"]["RTX 4090D"]["NF4"]["anchors"] = anchors
+        assert _run_check(
+            tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090 D", 3.0, -5.0, bnb="0.43.3"),
+            curves=mixed) == 2
+        assert "cannot check direction" in capsys.readouterr().out
+
+
 def test_regression_check_grades_same_stack_against_per_card_anchor_and_band(
         tmp_path, capsys):
-    # RTX 4090 at 3.0B: anchor +0.76%, 2x resid_std = +-6.3 pp (+20.0% is 6.1x off).
+    # RTX 4090 at 3.0B: anchor +0.76%, band +-6.3 pp (2x resid_std);
+    # +20.0% is +19.2 pp (6.1x resid_std).
     assert _run_check(
         tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090", 3.0, 20.0),
         curves=CURVES_PER_CARD) == 1
@@ -1323,7 +1356,8 @@ def test_regression_check_grades_same_stack_against_per_card_anchor_and_band(
         tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090", 3.0, 2.0),
         curves=CURVES_PER_CARD) == 0
 
-    # RTX 4090 D at 3.0B: anchor +25.22%, 2x resid_std = +-7.4 pp (+1.0% is 6.5x off).
+    # RTX 4090 D at 3.0B: anchor +25.22%, band +-7.4 pp (2x resid_std);
+    # +1.0% is -24.2 pp (6.6x resid_std).
     assert _run_check(
         tmp_path, _ada_nf4("NVIDIA GeForce RTX 4090 D", 3.0, 1.0),
         curves=CURVES_PER_CARD) == 1
