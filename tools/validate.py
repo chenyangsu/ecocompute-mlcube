@@ -347,10 +347,13 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
     e_mj = res.get("energy_per_token_mj")
     f_mj = res.get("fp16_energy_per_token_mj")
     vs = res.get("vs_fp16_energy_pct")
-    if isinstance(e_mj, (int, float)) and not isinstance(e_mj, bool) \
-            and isinstance(f_mj, (int, float)) and not isinstance(f_mj, bool) \
-            and f_mj > 0 and isinstance(vs, (int, float)) \
-            and not isinstance(vs, bool):
+    if f_mj is not None and not _is_pos(f_mj):
+        v.append(Violation(
+            "2.1", f"results.fp16_energy_per_token_mj is {f_mj!r}; the "
+            "FP16 baseline energy per token MUST be a positive number",
+            "a zero or negative FP16 baseline cannot define a valid "
+            "vs_fp16_energy_pct ratio"))
+    elif _is_num(e_mj) and _is_pos(f_mj) and _is_num(vs):
         implied_vs = (e_mj / f_mj - 1.0) * 100.0
         if abs(vs - implied_vs) > 0.0501:
             v.append(Violation(
@@ -476,20 +479,28 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
         v.append(Violation(
             "3.2", f"decode iterations is {it!r}, protocol core is 10",
             "other counts are a 4.8 MAY and must be labelled separately"))
-    # 4.3.2 arithmetic: the generation window produces
-    # tokens_per_run x iterations tokens, and results.tokens_generated is
-    # the aggregate of exactly those runs. A total that contradicts the
-    # recorded counts breaks every per-token number derived from it.
+    # 4.3.2 arithmetic: tokens_per_run is per sequence, so the generation
+    # window produces tokens_per_run x batch_size x iterations tokens, and
+    # results.tokens_generated is the aggregate of those runs. A total that
+    # contradicts the recorded counts breaks every per-token number derived
+    # from it.
+    bs = w.get("batch_size")
     tg = res.get("tokens_generated")
-    if isinstance(tpr, (int, float)) and not isinstance(tpr, bool) \
-            and isinstance(it, (int, float)) and not isinstance(it, bool) \
-            and isinstance(tg, (int, float)) and not isinstance(tg, bool) \
-            and float(tg).is_integer() and tg != tpr * it:
-        v.append(Violation(
-            "3.2", f"tokens_generated is {tg!r} but tokens_per_run {tpr!r} "
-            f"x iterations {it!r} = {tpr * it!r}",
-            "the headline aggregates the per-run decode counts; a total "
-            "that contradicts them undoes the tokens-to-energy arithmetic"))
+    if _is_num(tpr) and _is_num(it) and _is_num(bs) \
+            and float(bs).is_integer() and bs >= 1 \
+            and _is_num(tg) and float(tg).is_integer():
+        bs_int = int(bs)
+        expected_tg = tpr * bs_int * it
+        if tg != expected_tg:
+            if bs_int == 1:
+                formula = f"tokens_per_run {tpr!r} x iterations {it!r} = {expected_tg!r}"
+            else:
+                formula = (f"tokens_per_run {tpr!r} x batch_size {bs!r} "
+                           f"x iterations {it!r} = {expected_tg!r}")
+            v.append(Violation(
+                "3.2", f"tokens_generated is {tg!r} but {formula}",
+                "the headline aggregates the per-run decode counts; a total "
+                "that contradicts them undoes the tokens-to-energy arithmetic"))
     dec = w.get("decoding")
     if dec is None:
         v.append(Violation(
@@ -1064,6 +1075,25 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                                 f"the sidecar ({len(rows)} data rows on disk)",
                                 "indices are 0-based data rows, both ends "
                                 "inclusive, and must land inside the file"))
+                    for k in range(len(rows) - 1):
+                        if rows[k + 1][0] < rows[k][0]:
+                            v.append(Violation(
+                                "7.6", f"{tag}: sidecar timestamps are not "
+                                f"monotonic (row {k + 1}: t_s={rows[k + 1][0]} "
+                                f"< {rows[k][0]})",
+                                "sidecar timestamps come from a monotonic "
+                                "clock and MUST be non-decreasing; backwards "
+                                "dt steps invert the trapezoid integral"))
+                            break
+                    for k, (_, w_val) in enumerate(rows):
+                        if w_val < 0:
+                            v.append(Violation(
+                                "7.6", f"{tag}: sidecar contains negative "
+                                f"power (row {k}: power_w={w_val})",
+                                "NVML GPU package power readings are "
+                                "non-negative; negative watts corrupt the "
+                                "trapezoid integral"))
+                            break
 
                     # 4.1.2 ACHIEVED rate: the declared sample_rate_hz must
                     # be what the timestamps show, not what was requested.
@@ -1186,8 +1216,7 @@ def check_protocol_v11_core(r: dict, report_dir: Path | None = None) -> list[Vio
                         n_ok = isinstance(n_tok, (int, float)) \
                             and not isinstance(n_tok, bool) \
                             and float(n_tok).is_integer() and n_tok > 0
-                        if not isinstance(fp16_mj, (int, float)) \
-                                or isinstance(fp16_mj, bool) or not n_ok:
+                        if not _is_pos(fp16_mj) or not n_ok:
                             # Skipping an unverifiable claim would let a
                             # report drop tokens_generated and declare any
                             # FP16 integral: unverifiable is not valid.

@@ -1663,3 +1663,125 @@ def test_schema_1_4_reports_are_valid_and_1_3_stays_valid():
     r13["schema_version"] = "ecocompute-energy/1.3"
     verdict, viol, _ = validate.validate_report(r13, SCHEMA, "v1.1-core")
     assert verdict == "protocol-conformant", viol
+
+
+# --- batch token arithmetic, positive FP16 baseline, monotonic/non-negative sidecars ---
+
+def test_batch_size_gt_1_tokens_generated_includes_batch_factor():
+    # Offline batch_size=32 report matching entrypoint.py semantics:
+    # tokens_per_run (256) x batch_size (32) x iterations (10) = 81920.
+    r = load("conformant-v1.1.json")
+    r.pop("power_trace", None)
+    r["scenario"] = "Offline"
+    r["workload"]["batch_size"] = 32
+    r["results"]["tokens_generated"] = 256 * 32 * 10
+    r["results"]["total_energy_joules"] = round(
+        r["results"]["energy_per_token_mj"] * 81920 / 1000.0, 3)
+    verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    assert any("4.3.1]" in v and "batch_size is 32" in v for v in viol), viol
+    assert not any("4.3.2]" in v for v in viol), viol
+
+    # A batch_size=32 report whose denominator omitted batch_size (2560) must
+    # fail 4.3.2 instead of passing token-count arithmetic silently.
+    r_bad = load("conformant-v1.1.json")
+    r_bad.pop("power_trace", None)
+    r_bad["scenario"] = "Offline"
+    r_bad["workload"]["batch_size"] = 32
+    r_bad["results"]["tokens_generated"] = 2560
+    verdict, viol, _ = validate.validate_report(r_bad, SCHEMA, "v1.1-core")
+    assert verdict == "schema-valid", viol
+    joined = _codes(viol)
+    assert "4.3.2]" in joined and "batch_size 32" in joined and "81920" in joined, joined
+
+    # Whole-number float batch_size (Draft-07 integer) is handled identically.
+    r_flt = load("conformant-v1.1.json")
+    r_flt.pop("power_trace", None)
+    r_flt["scenario"] = "Offline"
+    r_flt["workload"]["batch_size"] = 4.0
+    r_flt["results"]["tokens_generated"] = 256 * 4 * 10
+    r_flt["results"]["total_energy_joules"] = round(
+        r_flt["results"]["energy_per_token_mj"] * 10240 / 1000.0, 3)
+    _, viol_flt, _ = validate.validate_report(r_flt, SCHEMA, "v1.1-core")
+    assert not any("4.3.2]" in v for v in viol_flt), viol_flt
+
+
+def test_non_positive_fp16_baseline_rejected_under_4_2_1():
+    for bad_fp16 in (0.0, -10.0):
+        r = load("conformant-v1.1.json")
+        r.pop("power_trace", None)
+        r["results"]["fp16_energy_per_token_mj"] = bad_fp16
+        r["results"]["vs_fp16_energy_pct"] = -99.0
+        verdict, viol, _ = validate.validate_report(r, SCHEMA, "v1.1-core")
+        assert verdict == "schema-valid", (bad_fp16, viol)
+        joined = _codes(viol)
+        assert "4.2.1]" in joined and "fp16_energy_per_token_mj" in joined, (
+            bad_fp16, joined)
+
+
+def test_zero_fp16_baseline_with_zero_watt_sidecar_rejected(tmp_path):
+    r = load("conformant-v1.1.json")
+    (tmp_path / "power_trace_measure.csv").write_bytes(
+        (FIX / "power_trace_measure.csv").read_bytes())
+    _, z_raw = _write_sidecar(
+        tmp_path, [(0.0, 0.0), (0.1, 0.0)],
+        name="power_trace_fp16_measure.csv", wfmt="{:.3f}")
+    r["results"]["fp16_energy_per_token_mj"] = 0.0
+    r["results"]["vs_fp16_energy_pct"] = -99.0
+    r["results"].pop("fp16_avg_power_watts", None)
+    r["results"].pop("fp16_throughput_tokens_per_s", None)
+    r["power_trace"]["files"][1].update({
+        "samples": 2,
+        "sha256": hashlib.sha256(z_raw).hexdigest(),
+        "bytes": len(z_raw),
+        "sample_window": {"first_sample": 0, "last_sample": 1},
+        "integral": {"rule": "trapezoid-csv-v1", "value": 0.0,
+                     "unit": "joules", "note": "n"},
+    })
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "dataset-eligible", report_dir=tmp_path)
+    assert verdict == "schema-valid", viol
+    joined = _codes(viol)
+    assert "4.2.1]" in joined and "fp16_energy_per_token_mj" in joined, joined
+    assert "4.7.7]" in joined and "present and positive" in joined, joined
+
+
+def test_sidecar_backwards_timestamps_rejected_under_4_7_6(tmp_path):
+    # Backwards dt segment (0.5 -> 0.0 at 300 W) subtracts 150 J while keeping
+    # positive net integral (24.5 J) and apparent achieved rate 12 Hz.
+    pts = ([(0.0, 300.0), (0.5, 300.0), (0.0, 300.0)]
+           + [(round(0.1 * i, 3), 10.0) for i in range(1, 11)])
+    r = _conformant_l0_report(tmp_path, rows=pts)
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "dataset-eligible", report_dir=tmp_path)
+    assert verdict == "schema-valid", viol
+    joined = _codes(viol)
+    assert "4.7.6]" in joined and "not monotonic" in joined, joined
+
+    # Non-decreasing timestamps with an equal adjacent pair stay valid.
+    ok_dir = tmp_path / "ok"
+    ok_dir.mkdir()
+    ok_pts = [(0.0, 100.0), (0.1, 100.0), (0.1, 120.0), (0.2, 120.0), (0.3, 100.0)]
+    r_ok = _conformant_l0_report(ok_dir, rows=ok_pts)
+    verdict_ok, viol_ok, _ = validate.validate_report(
+        r_ok, SCHEMA, "dataset-eligible", report_dir=ok_dir)
+    assert verdict_ok == "dataset-eligible", viol_ok
+
+
+def test_sidecar_negative_power_rejected_under_4_7_6(tmp_path):
+    pts = [(round(0.1 * i, 3), -50.0 if i % 2 else 100.0) for i in range(11)]
+    r = _conformant_l0_report(tmp_path, rows=pts)
+    verdict, viol, _ = validate.validate_report(
+        r, SCHEMA, "dataset-eligible", report_dir=tmp_path)
+    assert verdict == "schema-valid", viol
+    joined = _codes(viol)
+    assert "4.7.6]" in joined and "negative power" in joined, joined
+
+    # Zero-watt sample with positive overall integral stays valid (non-negative).
+    ok_dir = tmp_path / "ok"
+    ok_dir.mkdir()
+    ok_pts = [(0.0, 0.0), (0.1, 100.0), (0.2, 100.0), (0.3, 100.0)]
+    r_ok = _conformant_l0_report(ok_dir, rows=ok_pts)
+    verdict_ok, viol_ok, _ = validate.validate_report(
+        r_ok, SCHEMA, "dataset-eligible", report_dir=ok_dir)
+    assert verdict_ok == "dataset-eligible", viol_ok
